@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Random Forest Visualization</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Inter Font */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            /* Removed overflow: hidden to allow scrolling */
+        }
+
+        /* Frosted glass pane */
+        .glass-pane {
+            background-color: rgba(31, 41, 55, 0.6); /* Gray-800 with 60% opacity */
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 1rem; /* 16px */
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #2D3748; /* Gray-800 */
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #718096; /* Gray-600 */
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #A0AEC0; /* Gray-500 */
+        }
+
+        /* Tree Node Styles */
+        .tree-node {
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            font-size: 0.9rem;
+            text-align: center;
+            position: absolute;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: all 0.3s ease;
+            white-space: nowrap;
+            z-index: 10;
+        }
+        .node-branch {
+            background-color: #4338CA; /* Indigo-700 */
+            color: #E0E7FF; /* Indigo-100 */
+            border: 1px solid #6366F1; /* Indigo-500 */
+        }
+        .node-leaf-approved {
+            background-color: #047857; /* Emerald-700 */
+            color: #D1FAE5; /* Emerald-100 */
+            border: 1px solid #10B981; /* Emerald-500 */
+        }
+        .node-leaf-denied {
+            background-color: #B91C1C; /* Red-700 */
+            color: #FEE2E2; /* Red-100 */
+            border: 1px solid #EF4444; /* Red-500 */
+        }
+
+        /* Tree Construction Area */
+        .tree-container {
+            display: block; /* Changed from flex for summary screen */
+            position: relative;
+            width: 100%;
+            min-height: 400px;
+            overflow-x: auto; /* Allow horizontal scroll for summary */
+            overflow-y: hidden;
+            padding: 1.5rem;
+        }
+        
+        /* This wrapper is used *only* during the final summary */
+        .forest-summary-wrapper {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: nowrap;
+            gap: 2rem;
+            width: max-content; /* Allow content to define width */
+        }
+        .tree-summary-container {
+            position: relative;
+            flex-shrink: 0;
+            padding: 1rem;
+        }
+
+
+        #svg-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+            overflow: visible;
+        }
+        .tree-line {
+            stroke: #6B7280; /* Gray-500 */
+            stroke-width: 2;
+        }
+
+        /* Data Plot */
+        #data-plot {
+            position: relative;
+            width: 100%;
+            height: 350px;
+            background-color: rgba(17, 24, 39, 0.7); /* Gray-900 70% */
+            border-radius: 0.5rem;
+            border: 1px solid rgba(55, 65, 81, 0.5); /* Gray-700 50% */
+            overflow: hidden; /* Hide dots outside bounds */
+        }
+        .data-point {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            transform: translate(-50%, 50%);
+            bottom: 0; /* JS will set 'bottom' and 'left' */
+            left: 0;
+            transition: all 0.3s ease, opacity 0.5s ease;
+        }
+        .point-approved {
+            background-color: #10B981; /* Emerald-500 */
+            box-shadow: 0 0 8px 2px #10B981;
+        }
+        .point-denied {
+            background-color: #EF4444; /* Red-500 */
+            box-shadow: 0 0 8px 2px #EF4444;
+        }
+        .point-new {
+            background-color: #FACC15; /* Yellow-400 */
+            box-shadow: 0 0 10px 3px #FACC15;
+            transform: translate(-50%, 50%) scale(1.4);
+            z-index: 20;
+        }
+        .axis-label {
+            position: absolute;
+            font-size: 0.75rem;
+            font-weight: 500;
+            color: #9CA3AF; /* Gray-400 */
+        }
+        .x-label { bottom: 5px; left: 50%; transform: translateX(-50%); }
+        .y-label { left: 5px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+
+        /* Animations */
+        .path-highlight {
+            border-color: #FACC15; /* Yellow-400 */
+            box-shadow: 0 0 20px 6px #FACC15;
+            transform: scale(1.1);
+        }
+
+        /* Animation for bagging - FADE OUT non-selected */
+        .data-point-bagged {
+            opacity: 1.0 !important;
+            animation: pulse-indigo 0.5s ease-out;
+        }
+        .data-point-faded {
+            opacity: 0.1 !important;
+        }
+
+        @keyframes pulse-indigo {
+            0% {
+                transform: translate(-50%, 50%) scale(1.1);
+                box-shadow: 0 0 12px 4px #818CF8; /* Indigo-300 */
+                background-color: #818CF8;
+            }
+            100% {
+                transform: translate(-50%, 50%) scale(1);
+            }
+        }
+
+        /* Style for the split visualization line */
+        .split-line {
+            position: absolute;
+            background-color: rgba(250, 204, 21, 0.7); /* Yellow-400 */
+            box-shadow: 0 0 10px 2px rgba(250, 204, 21, 0.5);
+            z-index: 50;
+            animation: fade-in-out 0.45s ease;
+        }
+
+        @keyframes fade-in-out {
+            0% { opacity: 0; }
+            25% { opacity: 1; }
+            75% { opacity: 1; }
+            100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 p-4 lg:p-8">
+    
+    <!-- Header -->
+    <header class="text-center mb-8">
+        <h1 class="text-4xl lg:text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-blue-500 mb-2">
+            Random Forest: Visualized
+        </h1>
+        <p class="text-lg lg:text-xl text-gray-400">An interactive demonstration of ensemble learning.</p>
+    </header>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+
+        <!-- Left Column: Controls & Data -->
+        <div class="xl:col-span-1 flex flex-col gap-6">
+            
+            <!-- Controls -->
+            <div class="glass-pane p-6 shadow-xl">
+                <div class="grid grid-cols-2 gap-x-6 gap-y-4 items-end">
+                    <!-- Number of Trees Slider -->
+                    <div>
+                        <label for="num-trees" class="block mb-2 text-sm font-medium text-gray-200">Number of Trees: <span id="num-trees-val" class="font-bold text-white">5</span></label>
+                        <input id="num-trees" type="range" min="1" max="10" value="5" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                    <!-- Max Depth Slider -->
+                    <div>
+                        <label for="max-depth" class="block mb-2 text-sm font-medium text-gray-200">Max Depth: <span id="max-depth-val" class="font-bold text-white">3</span></label>
+                        <input id="max-depth" type="range" min="2" max="5" value="3" class="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                    <!-- Start Button -->
+                    <button id="start-btn" class="col-span-1 bg-blue-600 text-white font-semibold py-3 px-4 rounded-lg shadow-md hover:bg-blue-700 active:bg-blue-800 transition duration-150 ease-in-out flex items-center justify-center space-x-2">
+                        <svg id="start-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg>
+                        <svg id="loading-spinner" class="animate-spin -ml-1 mr-3 h-5 w-5 text-white hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                        <span>Start Simulation</span>
+                    </button>
+                    <!-- Reset Button -->
+                    <button id="reset-btn" class="col-span-1 bg-gray-600 text-gray-100 font-semibold py-3 px-4 rounded-lg shadow-md hover:bg-gray-700 active:bg-gray-800 transition duration-150 ease-in-out flex items-center justify-center space-x-2">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 110 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.004 10.523a1 1 0 011.885-.666A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566z" clip-rule="evenodd" /></svg>
+                        <span>Reset</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Source Data -->
+            <div class="glass-pane p-6 shadow-xl">
+                <h2 class="text-xl font-semibold mb-4 text-white">Source Data: Loan Applications</h2>
+                <div id="data-plot">
+                    <!-- Data points will be injected here -->
+                    <div class="x-label">Credit Score</div>
+                    <div class="y-label">Annual Income</div>
+                </div>
+                <p class="text-sm text-gray-400 mt-4">
+                    <span class="font-bold text-emerald-400">Green:</span> Approved | <span class="font-bold text-red-400">Red:</span> Denied
+                </p>
+                <p class="text-sm text-gray-400 mt-2">
+                    The model will learn from this data to predict if a new application (Yellow) should be approved or denied based on income and credit score.
+                </p>
+            </div>
+
+            <!-- Explanation Box -->
+            <div class="glass-pane p-6 shadow-xl">
+                <h2 class="text-xl font-semibold mb-4 text-white flex items-center space-x-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                    <span>What's Happening?</span>
+                </h2>
+                <div id="explanation-box" class="h-32 bg-gray-900/50 rounded-lg p-3 text-sm text-gray-300 font-mono overflow-y-auto">
+                    Welcome! Adjust the settings and press "Start Simulation" to build a Random Forest.
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Right Column: Tree Viz -->
+        <div class="xl:col-span-2 glass-pane p-6 shadow-xl flex flex-col overflow-hidden">
+            <h2 class="text-2xl font-semibold mb-4 text-white">Tree Construction Area</h2>
+            <div id="tree-construction-area" class="tree-container bg-gray-900/50 rounded-lg border border-gray-700/50 flex-grow">
+                <svg id="svg-overlay"></svg>
+                <div id="tree-placeholder" class="text-gray-500 text-center self-center w-full">
+                    The decision trees will be built here, one by one.
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- DOM Elements ---
+        const startBtn = document.getElementById('start-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        const startIcon = document.getElementById('start-icon');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const numTreesSlider = document.getElementById('num-trees');
+        const numTreesVal = document.getElementById('num-trees-val');
+        const maxDepthSlider = document.getElementById('max-depth');
+        const maxDepthVal = document.getElementById('max-depth-val');
+        const explanationBox = document.getElementById('explanation-box');
+        const dataPlot = document.getElementById('data-plot');
+        const treeContainer = document.getElementById('tree-construction-area');
+        const svgOverlay = document.getElementById('svg-overlay');
+        const treePlaceholder = document.getElementById('tree-placeholder');
+
+        // --- Simulation State ---
+        let simulationRunning = false;
+        let dataset = [];
+        let forest = [];
+        let testPoint = {};
+        let domNodeRegistry = {}; // { "treeId-nodeId": element }
+        let lineRegistry = {}; // { "treeId-lineId": element }
+
+        // --- Constants ---
+        const DATASET_SIZE = 100;
+        const CLASS_DENIED = 0;
+        const CLASS_APPROVED = 1;
+        let STEP_DELAY_MS = 150; // Faster step delay
+
+        // Data ranges
+        const MIN_SCORE = 300;
+        const MAX_SCORE = 850;
+        const MIN_INCOME = 20; // in $k
+        const MAX_INCOME = 150; // in $k
+
+        // --- Event Listeners ---
+        numTreesSlider.oninput = () => { numTreesVal.textContent = numTreesSlider.value; };
+        maxDepthSlider.oninput = () => { maxDepthVal.textContent = maxDepthSlider.value; };
+        startBtn.onclick = startSimulation;
+        resetBtn.onclick = resetState;
+
+        // --- Utility Functions ---
+        
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        function updateExplanation(text) {
+            console.log(text);
+            explanationBox.innerHTML = text;
+            explanationBox.scrollTop = explanationBox.scrollHeight;
+        }
+
+        function toggleUI(enabled) {
+            startBtn.disabled = !enabled;
+            resetBtn.disabled = enabled;
+            numTreesSlider.disabled = !enabled;
+            maxDepthSlider.disabled = !enabled;
+
+            if (enabled) {
+                // Enable UI
+                startIcon.classList.remove('hidden');
+                loadingSpinner.classList.add('hidden');
+                startBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                resetBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            } else {
+                // Disable UI (running)
+                startIcon.classList.add('hidden');
+                loadingSpinner.classList.remove('hidden');
+                startBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                resetBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        function clearTreeVisuals() {
+            // Remove all nodes
+            const nodes = treeContainer.querySelectorAll('.tree-node');
+            nodes.forEach(node => treeContainer.removeChild(node));
+            
+            // Remove all lines
+            while (svgOverlay.firstChild) {
+                svgOverlay.removeChild(svgOverlay.firstChild);
+            }
+            
+            // Remove summary wrappers if they exist
+            const wrappers = treeContainer.querySelectorAll('.forest-summary-wrapper, .tree-summary-container');
+            wrappers.forEach(wrapper => treeContainer.removeChild(wrapper));
+
+            // Show placeholder
+            if (treePlaceholder) {
+                treePlaceholder.classList.remove('hidden');
+            }
+            
+            domNodeRegistry = {};
+            lineRegistry = {};
+            
+            // Reset tree container styles for next run
+            treeContainer.classList.remove('forest-summary-wrapper');
+        }
+
+        function clearSimulationState() {
+            simulationRunning = false;
+            forest = [];
+            dataset = [];
+            testPoint = {};
+            clearTreeVisuals();
+            plotData([], 'reset'); // Clear data plot
+        }
+
+        function resetState() {
+            simulationRunning = false; // Stop any running simulation
+            clearSimulationState();
+            updateExplanation('Simulation reset. Adjust settings and press "Start".');
+            generateDataset();
+            plotData(dataset, 'initial');
+            toggleUI(true);
+        }
+
+        // --- Data Generation ---
+
+        function generateDataset() {
+            dataset = [];
+            for (let i = 0; i < DATASET_SIZE; i++) {
+                const creditScore = Math.random() * (MAX_SCORE - MIN_SCORE) + MIN_SCORE;
+                const annualIncome = Math.random() * (MAX_INCOME - MIN_INCOME) + MIN_INCOME;
+                
+                // Define a non-linear decision boundary
+                let approved = CLASS_DENIED;
+                if (creditScore > 600 && annualIncome > 50) {
+                    approved = CLASS_APPROVED; // High score, high income
+                } else if (creditScore > 700 && annualIncome > 30) {
+                    approved = CLASS_APPROVED; // V.High score, low-mid income
+                } else if (creditScore > 550 && annualIncome > 100) {
+                    approved = CLASS_APPROVED; // Mid score, v.high income
+                }
+
+                // Add noise (15% chance to flip)
+                if (Math.random() < 0.15) {
+                    approved = 1 - approved;
+                }
+                
+                dataset.push({ id: i, creditScore, annualIncome, approved });
+            }
+        }
+
+        function plotData(data, type) {
+            // Clear existing points
+            dataPlot.innerHTML = ''; 
+            // Re-add labels
+            const xLabel = document.createElement('div');
+            xLabel.className = 'axis-label x-label';
+            xLabel.textContent = 'Credit Score';
+            dataPlot.appendChild(xLabel);
+            
+            const yLabel = document.createElement('div');
+            yLabel.className = 'axis-label y-label';
+            yLabel.textContent = 'Annual Income';
+            dataPlot.appendChild(yLabel);
+
+            if (type === 'reset') return;
+
+            data.forEach(point => {
+                const pointEl = document.createElement('div');
+                pointEl.id = `dp-${point.id}`;
+                pointEl.className = 'data-point';
+                pointEl.classList.add(point.approved === CLASS_APPROVED ? 'point-approved' : 'point-denied');
+                pointEl.style.left = `${((point.creditScore - MIN_SCORE) / (MAX_SCORE - MIN_SCORE)) * 100}%`;
+                pointEl.style.bottom = `${((point.annualIncome - MIN_INCOME) / (MAX_INCOME - MIN_INCOME)) * 100}%`;
+                dataPlot.appendChild(pointEl);
+            });
+            
+            if (type === 'new' && testPoint.creditScore) {
+                 const pointEl = document.createElement('div');
+                 pointEl.className = 'data-point point-new';
+                 pointEl.style.left = `${((testPoint.creditScore - MIN_SCORE) / (MAX_SCORE - MIN_SCORE)) * 100}%`;
+                 pointEl.style.bottom = `${((testPoint.annualIncome - MIN_INCOME) / (MAX_INCOME - MIN_INCOME)) * 100}%`;
+                 dataPlot.appendChild(pointEl);
+            }
+        }
+
+        // --- NEW Animation Functions ---
+
+        /**
+         * Animates the "bagging" process on the data plot.
+         */
+        async function animateBagging(sampleData) {
+            if (!simulationRunning) return;
+            
+            const allPointElements = dataPlot.querySelectorAll('.data-point');
+            const samplePointIds = new Set(sampleData.map(p => p.id));
+            const elementsToAnimate = [];
+
+            allPointElements.forEach(el => {
+                const id = parseInt(el.id.split('-')[1]);
+                if (samplePointIds.has(id)) {
+                    elementsToAnimate.push(el);
+                    el.classList.add('data-point-bagged');
+                } else if (!el.classList.contains('point-new')) {
+                    // Fade out non-sampled points
+                    el.classList.add('data-point-faded');
+                }
+            });
+            
+            await sleep(500); // Animation duration (was 600)
+            
+            // Clear all bagging-related classes
+            allPointElements.forEach(el => {
+                el.classList.remove('data-point-bagged');
+                el.classList.remove('data-point-faded');
+            });
+        }
+
+        /**
+         * Animates the "split" process on the data plot.
+         */
+        async function animateSplit(feature, value) {
+            if (!simulationRunning) return;
+
+            const splitLine = document.createElement('div');
+            splitLine.className = 'split-line';
+
+            if (feature === 'creditScore') {
+                splitLine.style.width = '2px';
+                splitLine.style.height = '100%';
+                splitLine.style.top = '0';
+                splitLine.style.left = `${((value - MIN_SCORE) / (MAX_SCORE - MIN_SCORE)) * 100}%`;
+            } else { // annualIncome
+                splitLine.style.width = '100%';
+                splitLine.style.height = '2px';
+                splitLine.style.left = '0';
+                splitLine.style.bottom = `${((value - MIN_INCOME) / (MAX_INCOME - MIN_INCOME)) * 100}%`;
+            }
+
+            dataPlot.appendChild(splitLine);
+            await sleep(450); // Match the animation duration (was 500)
+            if (dataPlot.contains(splitLine)) {
+                dataPlot.removeChild(splitLine);
+            }
+        }
+
+        // --- Random Forest Logic ---
+
+        /**
+         * Create a bootstrap sample (sample with replacement)
+         */
+        function createBootstrapSample(data) {
+            let sample = [];
+            for (let i = 0; i < data.length; i++) {
+                sample.push(data[Math.floor(Math.random() * data.length)]);
+            }
+            return sample;
+        }
+
+        /**
+         * Calculate Gini impurity for a set of data
+         */
+        function calculateGini(data) {
+            if (data.length === 0) return 0;
+            let counts = { [CLASS_APPROVED]: 0, [CLASS_DENIED]: 0 };
+            data.forEach(d => { counts[d.approved]++; });
+            
+            let impurity = 1;
+            for (let k of Object.keys(counts)) {
+                let prob = counts[k] / data.length;
+                impurity -= prob * prob;
+            }
+            return impurity;
+        }
+
+        /**
+         * Find the best split (simplified)
+         */
+        function findBestSplit(data, features) {
+            let bestSplit = { feature: null, value: 0, infoGain: 0, left: [], right: [] };
+            let currentGini = calculateGini(data);
+            
+            for (let feature of features) {
+                // Test 5 random split points for this feature
+                for (let i = 0; i < 5; i++) {
+                    const randomPoint = data[Math.floor(Math.random() * data.length)];
+                    const value = randomPoint[feature];
+                    
+                    const left = data.filter(d => d[feature] < value);
+                    const right = data.filter(d => d[feature] >= value);
+
+                    if (left.length === 0 || right.length === 0) continue;
+
+                    const leftGini = calculateGini(left);
+                    const rightGini = calculateGini(right);
+                    const weightedGini = (leftGini * left.length + rightGini * right.length) / data.length;
+                    const infoGain = currentGini - weightedGini;
+
+                    if (infoGain > bestSplit.infoGain) {
+                        bestSplit = { feature, value, infoGain, left, right };
+                    }
+                }
+            }
+            return bestSplit;
+        }
+
+        /**
+         * Determine the majority class for a leaf node
+         */
+        function toLeaf(data) {
+            let counts = { [CLASS_APPROVED]: 0, [CLASS_DENIED]: 0 };
+            data.forEach(d => { counts[d.approved]++; });
+            return counts[CLASS_APPROVED] > counts[CLASS_DENIED] ? CLASS_APPROVED : CLASS_DENIED;
+        }
+
+        /**
+         * Recursively build a single decision tree
+         */
+        let nodeIdCounter = 0;
+        async function buildTree(data, depth, maxDepth, parentDomId, treeId = 'tree-0', side = null) {
+            if (!simulationRunning) return null; // Stop if simulation was reset
+
+            const nodeId = nodeIdCounter++;
+            const domId = `${treeId}-node-${nodeId}`;
+            
+            // Base case: Max depth reached or no data
+            if (depth >= maxDepth || data.length === 0) {
+                const leaf = { type: 'leaf', prediction: toLeaf(data), id: nodeId, domId };
+                updateExplanation(`Reached max depth. Creating leaf node.`);
+                await drawTree(leaf, null, false, parentDomId, side); // Draw this leaf
+                return leaf;
+            }
+
+            // Select random subset of features (m-try)
+            const features = ['creditScore', 'annualIncome'];
+            const selectedFeatures = Math.random() < 0.5 ? ['creditScore'] : ['annualIncome']; // Randomly pick 1 of 2
+            
+            updateExplanation(`Finding best split on: ${selectedFeatures[0]}...`);
+            const split = findBestSplit(data, selectedFeatures);
+
+            // Another base case: No good split found (no info gain)
+            if (!split.feature) {
+                const leaf = { type: 'leaf', prediction: toLeaf(data), id: nodeId, domId };
+                updateExplanation(`No further splits. Creating leaf node.`);
+                await drawTree(leaf, null, false, parentDomId, side); // Draw this leaf
+                return leaf;
+            }
+
+            // Show the split on the data plot
+            await animateSplit(split.feature, split.value);
+
+            // --- Recursive Step: Create a branch node ---
+            const branch = {
+                type: 'branch',
+                feature: split.feature,
+                value: split.value,
+                id: nodeId,
+                domId,
+                left: null,
+                right: null
+            };
+            
+            const rule = `${split.feature === 'creditScore' ? 'Score' : 'Income'} < ${split.value.toFixed(0)}`;
+            updateExplanation(`Found rule: ${rule}`);
+            await drawTree(branch, null, false, parentDomId, side); // Draw this branch
+
+            // Build left subtree
+            branch.left = await buildTree(split.left, depth + 1, maxDepth, domId, treeId, 'left');
+            // Build right subtree
+            branch.right = await buildTree(split.right, depth + 1, maxDepth, domId, treeId, 'right');
+            
+            return branch;
+        }
+        
+        // --- Visualization Functions ---
+        
+        /**
+         * Draw or update a node in the DOM
+         */
+        async function drawTree(node, treeId, isSummary, parentDomId, side = null) {
+            if (!simulationRunning && !isSummary) return; // Allow drawing on summary
+            
+            // If treeId is provided, this is a root node in summary view
+            if (treeId) {
+                node.domId = `${treeId}-node-${node.id}`;
+            }
+
+            let domNode = document.getElementById(node.domId);
+            if (!domNode) {
+                domNode = document.createElement('div');
+                domNode.id = node.domId;
+                domNode.className = 'tree-node';
+                
+                // Add to registry
+                domNodeRegistry[node.domId] = domNode;
+                
+                // Append to correct container
+                if (isSummary) {
+                    const container = document.getElementById(`summary-container-${treeId}`);
+                    container.appendChild(domNode);
+                } else {
+                    treeContainer.appendChild(domNode);
+                }
+            }
+
+            // Set content and style
+            if (node.type === 'branch') {
+                const rule = `${node.feature === 'creditScore' ? 'Score' : 'Income'} < ${node.value.toFixed(0)}`;
+                domNode.textContent = rule;
+                domNode.classList.add('node-branch');
+            } else {
+                const prediction = node.prediction === CLASS_APPROVED ? 'APPROVED' : 'DENIED';
+                domNode.textContent = prediction;
+                domNode.classList.add(node.prediction === CLASS_APPROVED ? 'node-leaf-approved' : 'node-leaf-denied');
+            }
+
+            // Position the node
+            positionNode(domNode, parentDomId, isSummary, side);
+
+            if (!isSummary) {
+                await sleep(STEP_DELAY_MS);
+            }
+        }
+
+        /**
+         * Position a node relative to its parent and siblings
+         */
+        function positionNode(domNode, parentDomId, isSummary, side = null) {
+            if (!parentDomId) {
+                // This is a root node
+                if (!isSummary) {
+                    domNode.style.top = '2rem';
+                    domNode.style.left = '50%';
+                    domNode.style.transform = 'translateX(-50%)';
+                } else {
+                    // In summary, position relative to its container
+                    domNode.style.position = 'relative'; // Use document flow
+                    domNode.style.margin = '1rem auto 0 auto';
+                }
+                return;
+            }
+
+            const parentNode = domNodeRegistry[parentDomId];
+            if (!parentNode) return;
+
+            // Find if this is a left or right child
+            // const parentLogicalNode = findNodeInForest(parentDomId); // <-- THIS WAS THE BUG
+            // if (!parentLogicalNode) return;
+            // const isLeft = parentLogicalNode.left && parentLogicalNode.left.domId === domNode.id;
+            
+            // FIX: Use the 'side' parameter passed from buildTree
+            const isLeft = (side === 'left');
+            
+            // Get parent's position (this is complex in absolute layout)
+            const parentTop = parseFloat(parentNode.style.top || '0');
+            const parentLeft = parseFloat(parentNode.style.left || '0');
+            const parentTransform = parentNode.style.transform || '';
+            
+            // This is a *major* simplification. A real layout engine is needed.
+            // This positions left/right children based on a simple offset.
+            
+            const yOffset = 80; // Vertical distance
+            let xOffset = 150 - (parentTop / 3); // Horizontal distance (narrows with depth)
+            if (xOffset < 50) xOffset = 50;
+
+            if (parentTransform === 'translateX(-50%)') {
+                // Parent is root, simple case
+                domNode.style.top = `${parentTop + yOffset}px`;
+                domNode.style.left = isLeft ? `calc(50% - ${xOffset}px)` : `calc(50% + ${xOffset}px)`;
+                domNode.style.transform = 'translateX(-50%)';
+            } else {
+                 // Parent is not root. This is trickier.
+                 // We parse its `left: calc(...)`
+                const matches = parentLeft.toString().match(/calc\(50% ([+-]) (\d+)px\)/);
+                let parentLeftPx = 0;
+                if(matches) {
+                    parentLeftPx = (matches[1] === '+') ? parseFloat(matches[2]) : -parseFloat(matches[2]);
+                }
+                
+                const newX = isLeft ? (parentLeftPx - xOffset) : (parentLeftPx + xOffset);
+                const sign = newX >= 0 ? '+' : '-';
+                
+                domNode.style.top = `${parentTop + yOffset}px`;
+                domNode.style.left = `calc(50% ${sign} ${Math.abs(newX)}px)`;
+                domNode.style.transform = 'translateX(-50%)';
+            }
+            
+            // Draw line
+            drawConnectionLine(parentNode, domNode, isSummary);
+        }
+
+        function drawConnectionLine(parentNode, childNode, isSummary) {
+            const lineId = `${parentNode.id}-to-${childNode.id}`;
+            if (lineRegistry[lineId]) return; // Don't re-draw
+
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('id', lineId);
+            line.setAttribute('class', 'tree-line');
+            
+            // Get positions
+            // BoundingRect is relative to viewport, we need relative to container
+            const containerRect = isSummary ? parentNode.closest('.tree-summary-container').getBoundingClientRect() : treeContainer.getBoundingClientRect();
+            
+            const parentRect = parentNode.getBoundingClientRect();
+            const childRect = childNode.getBoundingClientRect();
+
+            // Calculate start (bottom-center of parent)
+            const x1 = (parentRect.left + parentRect.width / 2) - containerRect.left;
+            const y1 = parentRect.bottom - containerRect.top;
+
+            // Calculate end (top-center of child)
+            const x2 = (childRect.left + childRect.width / 2) - containerRect.left;
+            const y2 = childRect.top - containerRect.top;
+            
+            line.setAttribute('x1', x1);
+            line.setAttribute('y1', y1);
+            line.setAttribute('x2', x2);
+            line.setAttribute('y2', y2);
+
+            if (isSummary) {
+                const svg = parentNode.closest('.tree-summary-container').querySelector('svg');
+                svg.appendChild(line);
+            } else {
+                svgOverlay.appendChild(line);
+            }
+            lineRegistry[lineId] = line;
+        }
+
+        function findNodeInForest(domId) {
+            for (let tree of forest) {
+                const node = findNode(tree.root, domId);
+                if (node) return node;
+            }
+            return null;
+        }
+
+        function findNode(node, domId) {
+            if (node.domId === domId) return node;
+            if (node.left) {
+                const found = findNode(node.left, domId);
+                if (found) return found;
+            }
+            if (node.right) {
+                const found = findNode(node.right, domId);
+                if (found) return found;
+            }
+            return null;
+        }
+        
+        // --- Prediction Phase ---
+        
+        /**
+         * Drop a point through a single tree
+         */
+        async function predictOne(treeRoot, point) {
+            let currentLogicalNode = treeRoot;
+            let currentDomNode = domNodeRegistry[treeRoot.domId];
+            let pathElements = [currentDomNode];
+
+            while (currentLogicalNode.type === 'branch') {
+                if (!simulationRunning) return CLASS_DENIED;
+                
+                // Highlight current DOM node
+                currentDomNode.classList.add('path-highlight');
+                await sleep(STEP_DELAY_MS * 1.5); // was 250
+
+                let nextLogicalNode;
+                if (point[currentLogicalNode.feature] < currentLogicalNode.value) {
+                    nextLogicalNode = currentLogicalNode.left;
+                } else {
+                    nextLogicalNode = currentLogicalNode.right;
+                }
+                
+                currentDomNode.classList.remove('path-highlight');
+                currentLogicalNode = nextLogicalNode;
+                currentDomNode = domNodeRegistry[currentLogicalNode.domId];
+                pathElements.push(currentDomNode);
+            }
+            
+            // Highlight the final leaf node
+            currentDomNode.classList.add('path-highlight');
+            await sleep(STEP_DELAY_MS * 3); // Wait at the leaf (was 500)
+            
+            // Clear highlights
+            pathElements.forEach(el => el.classList.remove('path-highlight'));
+            
+            return currentLogicalNode.prediction;
+        }
+
+        /**
+         * Display the final forest summary
+         */
+        async function displayFullForestSummary() {
+            clearTreeVisuals();
+            treePlaceholder.classList.add('hidden');
+            updateExplanation('Simulation complete. Displaying all trees in the forest. (Scroll horizontally to view)');
+
+            // Create a main wrapper for horizontal scrolling
+            const summaryWrapper = document.createElement('div');
+            summaryWrapper.className = 'forest-summary-wrapper';
+            
+            // FIX for overlap: Draw all nodes first, THEN all lines
+            
+            // 1. Create containers and draw nodes
+            for (let tree of forest) {
+                const treeContainerDiv = document.createElement('div');
+                treeContainerDiv.id = `summary-container-${tree.id}`;
+                treeContainerDiv.className = 'tree-summary-container';
+                
+                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                svg.style.position = 'absolute';
+                svg.style.top = '0';
+                svg.style.left = '0';
+                svg.style.width = '100%';
+                svg.style.height = '100%';
+                svg.style.pointerEvents = 'none';
+                svg.style.zIndex = '5';
+                svg.style.overflow = 'visible';
+
+                treeContainerDiv.appendChild(svg);
+                
+                // Recursively draw all nodes for this tree
+                await drawTreeNodesRecursively(tree.root, tree.id, null, treeContainerDiv);
+                summaryWrapper.appendChild(treeContainerDiv);
+            }
+            
+            treeContainer.appendChild(summaryWrapper);
+            
+            // 2. Now draw all lines, which can be done synchronously
+            // We need to wait for the browser to render the nodes...
+            await sleep(50); // Short delay for DOM render
+            
+            for (let tree of forest) {
+                drawLinesForTree(tree.root, tree.id);
+            }
+        }
+        
+        async function drawTreeNodesRecursively(node, treeId, parentDomId, container) {
+            if (!node) return;
+            node.domId = `${treeId}-node-${node.id}`; // Ensure domId is set
+            
+            let domNode = document.createElement('div');
+            domNode.id = node.domId;
+            domNode.className = 'tree-node';
+            
+            // Set content and style
+            if (node.type === 'branch') {
+                const rule = `${node.feature === 'creditScore' ? 'Score' : 'Income'} < ${node.value.toFixed(0)}`;
+                domNode.textContent = rule;
+                domNode.classList.add('node-branch');
+            } else {
+                const prediction = node.prediction === CLASS_APPROVED ? 'APPROVED' : 'DENIED';
+                domNode.textContent = prediction;
+                domNode.classList.add(node.prediction === CLASS_APPROVED ? 'node-leaf-approved' : 'node-leaf-denied');
+            }
+
+            // Position relative to container
+            domNode.style.position = 'relative';
+            domNode.style.zIndex = '10';
+            
+            // Simplified summary layout
+            if (!parentDomId) {
+                // Root node
+                domNode.style.top = '1rem';
+                domNode.style.margin = '0 auto';
+            } else {
+                // Child node
+                domNode.style.top = '1rem';
+                const parentLogicalNode = findNodeInForest(parentDomId);
+                const isLeft = parentLogicalNode.left && parentLogicalNode.left.id === node.id;
+                
+                // This is a terrible layout, but simple
+                const depth = (domNode.id.match(/-/g) || []).length - 2; // cheap depth
+                const sideMargin = (50 / (depth + 1));
+                if (isLeft) {
+                    domNode.style.marginLeft = '0';
+                    domNode.style.marginRight = `${sideMargin}%`;
+                } else {
+                    domNode.style.marginLeft = `${sideMargin}%`;
+                    domNode.style.marginRight = '0';
+                }
+            }
+            
+            // We'll use a better structure: container > node > children-wrapper
+            const childrenWrapper = document.createElement('div');
+            childrenWrapper.style.display = 'flex';
+            childrenWrapper.style.flexDirection = 'row';
+            childrenWrapper.style.justifyContent = 'center';
+            childrenWrapper.style.gap = '1rem';
+            
+            if (parentDomId) {
+                // Find parent's children wrapper and append
+                const parentNode = domNodeRegistry[parentDomId];
+                const parentWrapper = parentNode.nextElementSibling; // a bit fragile
+                if (parentWrapper) {
+                    const childContainer = document.createElement('div');
+                    childContainer.style.flex = '1';
+                    childContainer.style.minWidth = '50px';
+                    childContainer.appendChild(domNode);
+                    childContainer.appendChild(childrenWrapper);
+                    parentWrapper.appendChild(childContainer);
+                }
+            } else {
+                // Root node, append to main container
+                container.appendChild(domNode);
+                container.appendChild(childrenWrapper);
+            }
+            
+            domNodeRegistry[node.domId] = domNode; // Register node
+            
+            await drawTreeNodesRecursively(node.left, treeId, node.domId, container);
+            await drawTreeNodesRecursively(node.right, treeId, node.domId, container);
+        }
+
+        function drawLinesForTree(node, treeId, isSummary) {
+            if (!node) return;
+            
+            const parentDomNode = domNodeRegistry[node.domId];
+            if (!parentDomNode) return;
+            
+            if (node.left) {
+                const childDomNode = domNodeRegistry[node.left.domId];
+                if(childDomNode) drawConnectionLine(parentDomNode, childDomNode, isSummary);
+                drawLinesForTree(node.left, treeId, isSummary);
+            }
+            if (node.right) {
+                const childDomNode = domNodeRegistry[node.right.domId];
+                if(childDomNode) drawConnectionLine(parentDomNode, childDomNode, isSummary);
+                drawLinesForTree(node.right, treeId, isSummary);
+            }
+        }
+
+
+        // --- Main Simulation ---
+
+        async function startSimulation() {
+            // 1. Setup
+            clearSimulationState(); // Clear old data
+            
+            // --- THIS BLOCK WAS THE ERROR. It was stray code from another function ---
+            // await sleep(50); 
+            // for (let tree of forest) {
+            //    drawLinesForTree(tree.root, tree.id, true);
+            // }
+            // }  <-- This was closing the function early
+            
+            // --- CORRECTED START OF FUNCTION ---
+            simulationRunning = true;
+            toggleUI(false);
+            if (treePlaceholder) {
+                treePlaceholder.classList.add('hidden');
+            }
+            
+            const numTrees = parseInt(numTreesSlider.value);
+            const maxDepth = parseInt(maxDepthSlider.value);
+            
+            generateDataset(); // Generate new data for this run
+            plotData(dataset, 'initial');
+            await sleep(STEP_DELAY_MS);
+
+            // 2. Build Forest
+            for (let i = 0; i < numTrees; i++) {
+                if (!simulationRunning) break;
+                clearTreeVisuals(); // Clear visuals for the *next* tree
+                if (treePlaceholder) {
+                    treePlaceholder.classList.add('hidden');
+                }
+                
+                const treeId = `tree-${i+1}`;
+                updateExplanation(`Building ${treeId} (of ${numTrees})...`);
+                await sleep(STEP_DELAY_MS * 2);
+
+                nodeIdCounter = 0; // Reset node counter for this tree
+                
+                // Bagging: Create a random sample of data
+                updateExplanation(`Taking a random sample of data (Bagging)...`);
+                const sampleData = createBootstrapSample(dataset);
+                await animateBagging(sampleData); // Animate the bagging
+                
+                // Build the tree
+                const treeRoot = await buildTree(sampleData, 1, maxDepth, null, treeId);
+                if (!treeRoot) continue; // Simulation was stopped
+                
+                forest.push({ id: treeId, root: treeRoot });
+                
+                await sleep(STEP_DELAY_MS * 3); // Pause to see the tree
+            }
+            
+            if (!simulationRunning) {
+                resetState();
+                return;
+            }
+
+            // 3. Prediction Phase
+            clearTreeVisuals();
+            if (treePlaceholder) {
+                treePlaceholder.classList.add('hidden');
+            }
+            
+            testPoint = {
+                creditScore: Math.random() * (MAX_SCORE - MIN_SCORE) + MIN_SCORE,
+                annualIncome: Math.random() * (MAX_INCOME - MIN_INCOME) + MIN_INCOME
+            };
+            updateExplanation(`New applicant: Score ${testPoint.creditScore.toFixed(0)}, Income $${testPoint.annualIncome.toFixed(0)}k. Predicting...`);
+            plotData(dataset, 'new'); // Plot original data + new point
+            await sleep(STEP_DELAY_MS * 2);
+
+            const votes = { [CLASS_APPROVED]: 0, [CLASS_DENIED]: 0 };
+
+            // 4. Drop point through each tree
+            for (let i = 0; i < forest.length; i++) {
+                if (!simulationRunning) break;
+                const tree = forest[i];
+                
+                // Draw the current tree (instantly, for prediction)
+                clearTreeVisuals();
+                if (treePlaceholder) {
+                    treePlaceholder.classList.add('hidden');
+                }
+                
+                // This is a hack. Re-build the tree structure in the DOM instantly.
+                // We need a non-async draw function for this.
+                const tempContainer = document.createElement('div');
+                // 1. Draw nodes into temp container (and register them)
+                await drawTreeNodesRecursively(tree.root, tree.id, null, tempContainer);
+                
+                // 2. Move nodes from temp to real container (so they are in DOM)
+                tempContainer.querySelectorAll('.tree-node').forEach(node => {
+                    treeContainer.appendChild(node);
+                    domNodeRegistry[node.id] = node; // Re-register
+                });
+
+                // 3. NOW draw lines, with isSummary=false. They will be added to svgOverlay.
+                drawLinesForTree(tree.root, tree.id, false); 
+                
+                // 4. The old line-copying logic is no longer needed.
+                // tempContainer.querySelectorAll('svg line').forEach(line => {
+                //     svgOverlay.appendChild(line);
+                //     lineRegistry[line.id] = line;
+                // });
+                
+                updateExplanation(`Running new applicant through ${tree.id}...`);
+                await sleep(STEP_DELAY_MS * 2);
+                
+                const prediction = await predictOne(tree.root, testPoint);
+                votes[prediction]++;
+                
+                const predictionText = prediction === CLASS_APPROVED ? 'APPROVED' : 'DENIED';
+                updateExplanation(`${tree.id} votes: ${predictionText}`);
+                await sleep(STEP_DELAY_MS * 3); // Pause to see result
+
+                // Clear this tree to make room for the next one
+                if (i < forest.length - 1) {
+                    clearTreeVisuals();
+                    if (treePlaceholder) {
+                        treePlaceholder.classList.add('hidden');
+                    }
+                }
+            }
+            
+            if (!simulationRunning) {
+                resetState();
+                return;
+            }
+
+            // 5. Final Result
+            const finalPrediction = votes[CLASS_APPROVED] > votes[CLASS_DENIED] ? CLASS_APPROVED : CLASS_DENIED;
+            const resultText = finalPrediction === CLASS_APPROVED ? 'APPROVED' : 'DENIED';
+            const resultColor = finalPrediction === CLASS_APPROVED ? 'text-emerald-400' : 'text-red-400';
+            
+            updateExplanation(`Final Tally: <strong class="text-emerald-400">Approved: ${votes[CLASS_APPROVED]}</strong>, <strong class="text-red-400">Denied: ${votes[CLASS_DENIED]}</strong>.
+                <br>Final Prediction: <strong class="${resultColor} text-lg">${resultText}</strong>`);
+            
+            // Show the final forest summary
+            await displayFullForestSummary();
+
+            toggleUI(true);
+            simulationRunning = false;
+        }
+
+        // --- Initial Load ---
+        window.onload = () => {
+            resetState();
+        };
+    </script>
+</body>
+</html>
